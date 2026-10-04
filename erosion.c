@@ -50,3 +50,49 @@ static float smooth01(float a, float b, float x) {
     float t = sat((x - a) / (b - a));
     return t * t * (3.0f - 2.0f * t);
 }
+
+/* --------------------------------------------------------------- noise */
+static float grad_tab[256][2];
+static void noise_init(void) {
+    for (int i = 0; i < 256; i++) {
+        float a = (float)i * (2.0f * PI / 256.0f) + 0.37f * sinf((float)i * 12.9898f);
+        grad_tab[i][0] = cosf(a); grad_tab[i][1] = sinf(a);
+    }
+}
+static uint32_t ihash(int x, int y, uint32_t s) {
+    uint32_t h = (uint32_t)x * 374761393u + (uint32_t)y * 668265263u + s * 2246822519u;
+    h = (h ^ (h >> 13)) * 1274126177u;
+    return h ^ (h >> 16);
+}
+static float fade(float t) { return t * t * t * (t * (t * 6 - 15) + 10); }
+static float gcorner(int ix, int iy, float dx, float dy, uint32_t s) {
+    uint32_t h = ihash(ix, iy, s) & 255;
+    return grad_tab[h][0] * dx + grad_tab[h][1] * dy;
+}
+/* gradient (Perlin-style) noise, roughly in [-1, 1] */
+static float gnoise(float x, float y, uint32_t s) {
+    int xi = (int)floorf(x), yi = (int)floorf(y);
+    float fx = x - xi, fy = y - yi, u = fade(fx), v = fade(fy);
+    float a = gcorner(xi, yi, fx, fy, s), b = gcorner(xi + 1, yi, fx - 1, fy, s);
+    float c = gcorner(xi, yi + 1, fx, fy - 1, s), d = gcorner(xi + 1, yi + 1, fx - 1, fy - 1, s);
+    return 1.45f * mixf(mixf(a, b, u), mixf(c, d, u), v);
+}
+static float fbm2(float x, float y, int oct, uint32_t s) {
+    float a = 0.5f, sum = 0;
+    for (int i = 0; i < oct; i++) {
+        sum += a * gnoise(x, y, s + i * 31u);
+        x = x * 2.02f + 17.3f; y = y * 2.02f - 9.1f; a *= 0.5f;
+    }
+    return sum;
+}
+static float ridged(float x, float y, int oct, uint32_t s) {
+    float a = 0.5f, sum = 0, w = 1.0f;
+    for (int i = 0; i < oct; i++) {
+        float r = 1.0f - fabsf(gnoise(x, y, s + i * 57u));
+        r *= r; r *= w;
+        w = sat(r * 2.0f);
+        sum += r * a;
+        x = x * 2.1f + 5.7f; y = y * 2.1f - 3.3f; a *= 0.5f;
+    }
+    return sum;
+}
