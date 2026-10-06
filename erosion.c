@@ -236,3 +236,34 @@ static V3 sky(V3 ro, V3 rd) {
     }
     return c;
 }
+
+/* ------------------------------------------------------- shading */
+static float soft_shadow(V3 p, V3 L) {
+    float res = 1.0f, t = 1.5f;
+    for (int i = 0; i < 110; i++) {
+        V3 q = add(p, mul(L, t));
+        if (q.y > G_HS * 1.02f || q.x < -50 || q.z < -50 || q.x > G_N + 50 || q.z > G_N + 50) break;
+        float d = q.y - Ht(q.x, q.z);
+        if (d < 0.0f) return 0.0f;
+        res = fminf(res, 9.0f * d / t);
+        if (res < 0.004f) return 0.0f;
+        t += fmaxf(0.9f, d * 0.55f);
+    }
+    return smooth01(0.0f, 1.0f, res);
+}
+
+static V3 terrain_albedo(V3 p, V3 n) {
+    float hf = p.y / G_HS;
+    float nz = fbm2(p.x * 0.045f, p.z * 0.045f, 4, 7);
+    float slope = n.y;
+    V3 rock = mix3(v3(0.27f, 0.23f, 0.21f), v3(0.50f, 0.41f, 0.34f), sat(0.5f + 0.5f * sinf(p.y * 0.30f + nz * 3.0f)));
+    V3 grass = mix3(v3(0.10f, 0.19f, 0.05f), v3(0.34f, 0.32f, 0.12f), sat(0.5f + nz * 0.9f + (hf - 0.35f) * 1.4f));
+    V3 sand = v3(0.64f, 0.56f, 0.40f), snow = v3(0.93f, 0.94f, 1.0f);
+    float rockw = fmaxf(smooth01(0.82f, 0.60f, slope), smooth01(0.42f, 0.62f, hf + nz * 0.05f));
+    V3 c = mix3(grass, rock, rockw);
+    c = mix3(c, sand, smooth01(G_SEA + 0.030f, G_SEA + 0.006f, hf) * (1.0f - 0.5f * rockw));
+    float snowline = 0.66f + nz * 0.04f;
+    c = mix3(c, snow, smooth01(snowline, snowline + 0.05f, hf) * smooth01(0.45f, 0.78f, slope));
+    float wet = smooth01(0.45f, 0.95f, Fl(p.x, p.z));
+    return mul(c, 1.0f - 0.38f * wet);
+}
