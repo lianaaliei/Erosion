@@ -189,3 +189,50 @@ static void erode(float *m, float *flow, int N, long drops) {
         }
     }
 }
+
+/* ------------------------------------------------------- the world */
+static int G_N;
+static float *G_H, *G_F;       /* heights in [0,1], normalised river flow in [0,1] */
+static float G_HS, G_SEA;      /* vertical scale (world units), sea level as a height fraction */
+static V3 SUN;                 /* unit vector toward the sun */
+static const V3 SUN_COL = {3.1f, 1.7f, 0.85f};
+
+static float Ht(float x, float z) {
+    if (x < 0 || z < 0 || x > G_N - 1.001f || z > G_N - 1.001f) return 0.0f;
+    int xi = (int)x, zi = (int)z; float u = x - xi, v = z - zi;
+    const float *h = G_H + (size_t)zi * G_N + xi;
+    return ((h[0] * (1 - u) + h[1] * u) * (1 - v) + (h[G_N] * (1 - u) + h[G_N + 1] * u) * v) * G_HS;
+}
+static float Fl(float x, float z) {
+    x = clampf(x, 0, G_N - 1.001f); z = clampf(z, 0, G_N - 1.001f);
+    int xi = (int)x, zi = (int)z; float u = x - xi, v = z - zi;
+    const float *h = G_F + (size_t)zi * G_N + xi;
+    return (h[0] * (1 - u) + h[1] * u) * (1 - v) + (h[G_N] * (1 - u) + h[G_N + 1] * u) * v;
+}
+static V3 terrain_normal(float x, float z) {
+    return norm(v3(Ht(x - 1, z) - Ht(x + 1, z), 2.0f, Ht(x, z - 1) - Ht(x, z + 1)));
+}
+
+/* ------------------------------------------------------------ sky */
+static V3 sky_base(V3 rd) {
+    float y = sat(rd.y);
+    float sd = sat(dot(rd, SUN));
+    V3 zen = v3(0.07f, 0.14f, 0.36f), hor = v3(0.80f, 0.50f, 0.36f);
+    V3 c = mix3(hor, zen, powf(y, 0.38f));
+    c = add(c, mul(v3(1.0f, 0.42f, 0.14f), powf(sd, 5.0f) * 0.75f));
+    return c;
+}
+static V3 sky(V3 ro, V3 rd) {
+    V3 c = sky_base(rd);
+    float sd = sat(dot(rd, SUN));
+    c = add(c, mul(v3(1.0f, 0.75f, 0.45f), powf(sd, 900.0f) * 40.0f));
+    if (rd.y > 0.01f) {
+        float t = (2200.0f - ro.y) / rd.y;
+        float px = (ro.x + rd.x * t) * 0.0011f, pz = (ro.z + rd.z * t) * 0.0011f;
+        float d = smooth01(0.02f, 0.62f, 0.5f + 0.9f * fbm2(px + 11.0f, pz + 4.0f, 5, 99));
+        float lit = powf(sd, 2.0f);
+        V3 cc = mix3(v3(0.30f, 0.22f, 0.32f), v3(1.7f, 0.85f, 0.50f), sat(0.15f + 0.9f * lit));
+        c = mix3(c, cc, d * smooth01(0.01f, 0.25f, rd.y) * 0.9f);
+    }
+    return c;
+}
