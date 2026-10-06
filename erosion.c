@@ -143,3 +143,49 @@ static void erode(float *m, float *flow, int N, long drops) {
             if (d <= R) { brush[nb].off = dy * N + dx; brush[nb].w = 1.0f - d / R; wsum += brush[nb].w; nb++; }
         }
     for (int i = 0; i < nb; i++) brush[i].w /= wsum;
+
+    for (long it = 0; it < drops; it++) {
+        float x = R + 1 + rnd() * (N - 2 * R - 3), y = R + 1 + rnd() * (N - 2 * R - 3);
+        float dx = 0, dy = 0, speed = 1.0f, water = 1.0f, sed = 0.0f;
+        for (int life = 0; life < MAXLIFE; life++) {
+            int xi = (int)x, yi = (int)y; float u = x - xi, v = y - yi;
+            size_t idx = (size_t)yi * N + xi;
+            float hnw = m[idx], hne = m[idx + 1], hsw = m[idx + N], hse = m[idx + N + 1];
+            float gx = (hne - hnw) * (1 - v) + (hse - hsw) * v;
+            float gy = (hsw - hnw) * (1 - u) + (hse - hne) * u;
+            float h0 = hnw * (1 - u) * (1 - v) + hne * u * (1 - v) + hsw * (1 - u) * v + hse * u * v;
+
+            dx = dx * inertia - gx * (1 - inertia);
+            dy = dy * inertia - gy * (1 - inertia);
+            float l = sqrtf(dx * dx + dy * dy);
+            if (l < 1e-6f) { float a = rnd() * 2 * PI; dx = cosf(a); dy = sinf(a); }
+            else { dx /= l; dy /= l; }
+            x += dx; y += dy;
+            if (x < R + 1 || x >= N - R - 2 || y < R + 1 || y >= N - R - 2) break;
+
+            int xn = (int)x, yn = (int)y; float un = x - xn, vn = y - yn;
+            size_t in = (size_t)yn * N + xn;
+            float h1 = m[in] * (1 - un) * (1 - vn) + m[in + 1] * un * (1 - vn) + m[in + N] * (1 - un) * vn + m[in + N + 1] * un * vn;
+            float dh = h1 - h0;
+            flow[idx] += water;
+
+            float cap = fmaxf(-dh, min_slope) * speed * water * capacity_k;
+            if (sed > cap || dh > 0) {
+                float amt = (dh > 0) ? fminf(dh, sed) : (sed - cap) * deposit_k;
+                sed -= amt;
+                m[idx] += amt * (1 - u) * (1 - v); m[idx + 1] += amt * u * (1 - v);
+                m[idx + N] += amt * (1 - u) * v;   m[idx + N + 1] += amt * u * v;
+            } else {
+                float amt = fminf((cap - sed) * erode_k, -dh);
+                for (int b = 0; b < nb; b++) {
+                    size_t c = idx + brush[b].off;
+                    float e = amt * brush[b].w;
+                    if (e > m[c]) e = m[c];
+                    m[c] -= e; sed += e;
+                }
+            }
+            speed = sqrtf(fmaxf(0.0f, speed * speed + dh * gravity));
+            water *= 1.0f - evaporate;
+        }
+    }
+}
