@@ -321,3 +321,44 @@ static V3 render_ray(V3 ro, V3 rd) {
     int terrain = hit;
     V3 col;
     float t_surf;
+
+    if (water) {
+        t_surf = t_w;
+        V3 pw = add(ro, mul(rd, t_w));
+        float nx = gnoise(pw.x * 0.06f, pw.z * 0.06f, 11) * 0.10f + gnoise(pw.x * 0.27f, pw.z * 0.27f, 12) * 0.05f;
+        float nzz = gnoise(pw.x * 0.06f + 7.0f, pw.z * 0.06f, 13) * 0.10f + gnoise(pw.x * 0.27f, pw.z * 0.27f + 3.0f, 14) * 0.05f;
+        V3 n = norm(v3(nx, 1.0f, nzz));
+        V3 R = sub(rd, mul(n, 2.0f * dot(rd, n)));
+        if (R.y < 0.02f) R.y = 0.02f;
+        R = norm(R);
+        float F = 0.02f + 0.98f * powf(1.0f - sat(dot(mul(rd, -1.0f), n)), 5.0f);
+        V3 refl = sky(pw, R);
+        float depth = terrain ? (yS - p_hit.y) : 400.0f;
+        V3 deep = vmul(v3(0.012f, 0.06f, 0.09f), add(mul(SUN_COL, 0.10f + 0.25f * SUN.y), v3(0.5f, 0.6f, 0.8f)));
+        V3 under;
+        if (terrain && depth < 60.0f) {
+            V3 alb = terrain_albedo(p_hit, n_hit);
+            V3 lit = add(mul(SUN_COL, 0.55f * SUN.y), v3(0.16f, 0.2f, 0.3f));
+            V3 trans = v3(expf(-depth * 0.11f), expf(-depth * 0.045f), expf(-depth * 0.028f));
+            float mean = (trans.x + trans.y + trans.z) / 3.0f;
+            under = add(vmul(vmul(alb, lit), trans), mul(deep, 1.0f - mean));
+        } else under = deep;
+        col = add(mul(under, 1.0f - F), mul(refl, F));
+        col = add(col, mul(SUN_COL, powf(sat(dot(R, SUN)), 300.0f) * 5.0f));
+        if (terrain && depth < 1.6f) {
+            float foam = (1.0f - depth / 1.6f) * (0.55f + 0.45f * gnoise(pw.x * 0.5f, pw.z * 0.5f, 21));
+            col = mix3(col, v3(0.95f, 0.9f, 0.85f), sat(foam) * 0.55f);
+        }
+    } else if (hit) {
+        t_surf = t_hit;
+        col = shade_terrain(p_hit, n_hit);
+    } else {
+        /* open sky (or ocean beyond the world, handled above) */
+        return sky(ro, rd);
+    }
+    /* aerial perspective: distance haze that picks up the colour of the sky */
+    float T = expf(-t_surf * 0.00042f);
+    V3 haze = sky_base(v3(rd.x, fmaxf(rd.y, 0.0f) * 0.4f, rd.z));
+    haze = mul(haze, 0.9f);
+    return add(mul(col, T), mul(haze, 1.0f - T));
+}
