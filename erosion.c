@@ -96,3 +96,50 @@ static float ridged(float x, float y, int oct, uint32_t s) {
     }
     return sum;
 }
+
+/* ----------------------------------------------------------- terrain */
+static void generate_terrain(float *h, int N, uint32_t seed) {
+#pragma omp parallel for schedule(static)
+    for (int y = 0; y < N; y++)
+        for (int x = 0; x < N; x++) {
+            float px = (float)x / N * 4.0f, py = (float)y / N * 4.0f;
+            float wx = fbm2(px + 5.2f, py + 1.3f, 4, seed + 1), wy = fbm2(px + 1.7f, py + 9.2f, 4, seed + 2);
+            float qx = px + wx * 1.1f, qy = py + wy * 1.1f;
+            float base = 0.5f + 0.5f * fbm2(qx * 0.9f, qy * 0.9f, 6, seed + 3);
+            float rid = ridged(qx * 1.3f + 3.1f, qy * 1.3f - 1.7f, 5, seed + 4);
+            float mask = smooth01(-0.25f, 0.45f, fbm2(px * 0.55f + 3.0f, py * 0.55f - 2.0f, 3, seed + 5));
+            float v = 0.62f * base + 0.50f * rid * (0.25f + 0.75f * mask);
+            /* island: fall to the sea at the borders */
+            float fx = (float)x / (N - 1), fy = (float)y / (N - 1);
+            float d = fminf(fminf(fx, 1 - fx), fminf(fy, 1 - fy));
+            float cx = fx - 0.5f, cy = fy - 0.5f;
+            float radial = 1.0f - smooth01(0.28f, 0.52f, sqrtf(cx * cx + cy * cy));
+            v *= smooth01(0.0f, 0.16f, d) * (0.35f + 0.65f * radial);
+            h[(size_t)y * N + x] = v;
+        }
+    float lo = 1e9f, hi = -1e9f;
+    for (size_t i = 0; i < (size_t)N * N; i++) { lo = fminf(lo, h[i]); hi = fmaxf(hi, h[i]); }
+    for (size_t i = 0; i < (size_t)N * N; i++) h[i] = powf((h[i] - lo) / (hi - lo), 1.25f);
+}
+
+/* --------------------------------------------- hydraulic erosion (particles) */
+static uint32_t rng_state = 2463534242u;
+static float rnd(void) {
+    rng_state ^= rng_state << 13; rng_state ^= rng_state >> 17; rng_state ^= rng_state << 5;
+    return (rng_state & 0xffffff) / 16777216.0f;
+}
+
+typedef struct { int off; float w; } Brush;
+
+static void erode(float *m, float *flow, int N, long drops) {
+    const int R = 3, MAXLIFE = 70;
+    const float inertia = 0.05f, capacity_k = 5.0f, min_slope = 0.004f, deposit_k = 0.3f,
+                erode_k = 0.3f, evaporate = 0.012f, gravity = 4.0f;
+    /* erosion brush: spread the removal over a small disc so valleys get width */
+    Brush brush[64]; int nb = 0; float wsum = 0;
+    for (int dy = -R; dy <= R; dy++)
+        for (int dx = -R; dx <= R; dx++) {
+            float d = sqrtf((float)(dx * dx + dy * dy));
+            if (d <= R) { brush[nb].off = dy * N + dx; brush[nb].w = 1.0f - d / R; wsum += brush[nb].w; nb++; }
+        }
+    for (int i = 0; i < nb; i++) brush[i].w /= wsum;
