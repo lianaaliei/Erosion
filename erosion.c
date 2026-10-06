@@ -267,3 +267,57 @@ static V3 terrain_albedo(V3 p, V3 n) {
     float wet = smooth01(0.45f, 0.95f, Fl(p.x, p.z));
     return mul(c, 1.0f - 0.38f * wet);
 }
+
+/* fine-scale bump + colour variation the 1-unit heightmap can't hold */
+static float micro(float x, float z) { return fbm2(x * 0.5f, z * 0.5f, 3, 41); }
+static V3 detail_normal(V3 p, V3 n) {
+    float e = 0.5f, b0 = micro(p.x, p.z);
+    float bx = (micro(p.x + e, p.z) - b0) / e, bz = (micro(p.x, p.z + e) - b0) / e;
+    float amp = 0.35f + 1.2f * (1.0f - n.y);
+    return norm(v3(n.x - bx * amp, n.y, n.z - bz * amp));
+}
+
+static V3 shade_terrain(V3 p, V3 n0) {
+    V3 n = detail_normal(p, n0);
+    V3 alb = terrain_albedo(p, n0);
+    alb = mul(alb, 0.78f + 0.44f * (0.5f + 0.5f * fbm2(p.x * 0.9f + 3.0f, p.z * 0.9f, 3, 43)));
+    float ndl = sat(dot(n, SUN));
+    float sh = ndl > 0.0f ? soft_shadow(add(p, mul(n, 0.8f)), SUN) : 0.0f;
+    /* cheap curvature ambient occlusion */
+    float avg = 0.25f * (Ht(p.x + 6, p.z) + Ht(p.x - 6, p.z) + Ht(p.x, p.z + 6) + Ht(p.x, p.z - 6));
+    float ao = 1.0f - clampf((avg - p.y) * 0.05f, 0.0f, 0.65f);
+    V3 amb = mix3(v3(0.10f, 0.08f, 0.07f), v3(0.20f, 0.26f, 0.42f), n.y * 0.5f + 0.5f);
+    V3 light = add(mul(SUN_COL, ndl * sh), mul(amb, ao));
+    return vmul(alb, light);
+}
+
+static V3 render_ray(V3 ro, V3 rd) {
+    const float yS = G_SEA * G_HS, tmax = 9000.0f;
+    float t = 0.5f, last = 0.5f; int hit = 0;
+    for (int i = 0; i < 1600; i++) {
+        V3 p = add(ro, mul(rd, t));
+        if (p.y > G_HS * 1.01f && rd.y >= 0) break;
+        float d = p.y - Ht(p.x, p.z);
+        if (d < 0.0f) { hit = 1; break; }
+        last = t;
+        t += clampf(0.4f * d, 0.35f, 60.0f);
+        if (t > tmax) break;
+    }
+    float t_hit = tmax;
+    V3 p_hit = ro, n_hit = v3(0, 1, 0);
+    if (hit) {
+        float lo = last, hi = t;
+        for (int k = 0; k < 10; k++) {
+            float mid = 0.5f * (lo + hi);
+            V3 p = add(ro, mul(rd, mid));
+            if (p.y - Ht(p.x, p.z) < 0.0f) hi = mid; else lo = mid;
+        }
+        t_hit = 0.5f * (lo + hi);
+        p_hit = add(ro, mul(rd, t_hit));
+        n_hit = terrain_normal(p_hit.x, p_hit.z);
+    }
+    float t_w = (rd.y < 0 && ro.y > yS) ? (yS - ro.y) / rd.y : tmax * 2.0f;
+    int water = t_w < t_hit;
+    int terrain = hit;
+    V3 col;
+    float t_surf;
