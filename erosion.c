@@ -420,3 +420,43 @@ static int write_png(const char *path, int w, int h, const uint8_t *rgb) {
     fclose(f); free(raw); free(z);
     return 1;
 }
+
+/* ----------------------------------------------------------- camera + frame */
+static void camera_for(float a, V3 *eye, V3 *target) {
+    float c = G_N * 0.5f, R = G_N * 0.46f;
+    V3 e = v3(c + R * cosf(a), 0, c + R * sinf(a));
+    e.y = fmaxf(G_HS * 1.05f, Ht(e.x, e.z) + 60.0f);
+    *eye = e;
+    *target = v3(c, G_HS * 0.10f, c);
+}
+
+static void render_frame(float a, int W, int H, int SS, uint8_t *out) {
+    int RW = W * SS, RH = H * SS;
+    float *color = malloc((size_t)RW * RH * 3 * sizeof(float));
+    V3 eye, target; camera_for(a, &eye, &target);
+    V3 f = norm(sub(target, eye)), r = norm(cross(v3(0, 1, 0), f)), u = cross(f, r);
+    float th = tanf(0.44f), aspect = (float)W / H;
+#pragma omp parallel for schedule(dynamic, 4)
+    for (int y = 0; y < RH; y++)
+        for (int x = 0; x < RW; x++) {
+            float nx = ((x + 0.5f) / RW) * 2 - 1, ny = 1 - ((y + 0.5f) / RH) * 2;
+            V3 rd = norm(add(f, add(mul(r, nx * aspect * th), mul(u, ny * th))));
+            V3 c = render_ray(eye, rd);
+            float *p = color + ((size_t)y * RW + x) * 3;
+            p[0] = c.x; p[1] = c.y; p[2] = c.z;
+        }
+    for (int y = 0; y < H; y++)
+        for (int x = 0; x < W; x++) {
+            float acc[3] = {0, 0, 0};
+            for (int sy = 0; sy < SS; sy++)
+                for (int sx = 0; sx < SS; sx++) {
+                    const float *p = color + ((size_t)(y * SS + sy) * RW + (x * SS + sx)) * 3;
+                    for (int k = 0; k < 3; k++) acc[k] += powf(aces(p[k]), 1.0f / 2.2f);
+                }
+            float nx = ((x + 0.5f) / W) * 2 - 1, ny = ((y + 0.5f) / H) * 2 - 1;
+            float vig = 1.0f - 0.25f * (nx * nx + ny * ny) * 0.5f;
+            for (int k = 0; k < 3; k++)
+                out[((size_t)y * W + x) * 3 + k] = (uint8_t)(sat(acc[k] / (SS * SS) * vig) * 255.0f + 0.5f);
+        }
+    free(color);
+}
