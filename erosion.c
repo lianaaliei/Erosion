@@ -460,3 +460,32 @@ static void render_frame(float a, int W, int H, int SS, uint8_t *out) {
         }
     free(color);
 }
+
+static double now(void) {
+    struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts);
+    return ts.tv_sec + ts.tv_nsec * 1e-9;
+}
+
+int main(int argc, char **argv) {
+    int W = 1280, H = 720, SS = 2, N = 1024, frames = 0, before = 0;
+    uint32_t seed = 7; double drops_m = 3.0; float angle = 0.55f;
+    const char *out = NULL;
+    for (int i = 1; i < argc; i++) {
+        if (!strcmp(argv[i], "-w") && i + 1 < argc) W = atoi(argv[++i]);
+        else if (!strcmp(argv[i], "-h") && i + 1 < argc) H = atoi(argv[++i]);
+        else if (!strcmp(argv[i], "-s") && i + 1 < argc) SS = atoi(argv[++i]);
+        else if (!strcmp(argv[i], "-n") && i + 1 < argc) N = atoi(argv[++i]);
+        else if (!strcmp(argv[i], "-d") && i + 1 < argc) drops_m = atof(argv[++i]);
+        else if (!strcmp(argv[i], "--seed") && i + 1 < argc) seed = (uint32_t)atoi(argv[++i]);
+        else if (!strcmp(argv[i], "--angle") && i + 1 < argc) angle = (float)atof(argv[++i]);
+        else if (!strcmp(argv[i], "--frames") && i + 1 < argc) frames = atoi(argv[++i]);
+        else if (!strcmp(argv[i], "-o") && i + 1 < argc) out = argv[++i];
+        else if (!strcmp(argv[i], "--before")) before = 1;
+        else { fprintf(stderr, "usage: %s [-n size] [-d million_droplets] [--seed S] [--angle A] [-w W] [-h H] [-s ssaa] [--frames F] [-o name] [--before]\n", argv[0]); return 1; }
+    }
+    if (N < 128 || N > 4096 || W < 16 || H < 16 || SS < 1 || SS > 6) { fprintf(stderr, "bad size\n"); return 1; }
+
+    noise_init();
+    rng_state = 2463534242u ^ (seed * 2654435761u);
+    SUN = norm(v3(-0.62f, 0.20f, 0.50f));
+    G_N = N; G_HS = 0.20f * N; G_SEA = 0.30f;
