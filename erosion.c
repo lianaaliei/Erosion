@@ -489,3 +489,47 @@ int main(int argc, char **argv) {
     rng_state = 2463534242u ^ (seed * 2654435761u);
     SUN = norm(v3(-0.62f, 0.20f, 0.50f));
     G_N = N; G_HS = 0.20f * N; G_SEA = 0.30f;
+
+    size_t cells = (size_t)N * N;
+    float *h = malloc(cells * sizeof(float)), *h0 = malloc(cells * sizeof(float));
+    float *flow = calloc(cells, sizeof(float)), *fl_norm = malloc(cells * sizeof(float));
+
+    double t0 = now();
+    generate_terrain(h, N, seed);
+    memcpy(h0, h, cells * sizeof(float));
+    printf("terrain generated      %.2fs\n", now() - t0);
+
+    long drops = (long)(drops_m * 1e6 * ((double)N * N / (1024.0 * 1024.0)) * 1.0);
+    if (drops_m > 0) {
+        t0 = now();
+        erode(h, flow, N, drops);
+        printf("eroded with %ld droplets  %.2fs\n", drops, now() - t0);
+    }
+    float fmax_ = 1e-6f;
+    for (size_t i = 0; i < cells; i++) fmax_ = fmaxf(fmax_, flow[i]);
+    float k = 40.0f / fmax_;
+    for (size_t i = 0; i < cells; i++) fl_norm[i] = sat(logf(1.0f + flow[i] * k) / logf(41.0f) * 1.15f - 0.1f);
+    G_F = fl_norm;
+
+    uint8_t *img = malloc((size_t)W * H * 3);
+    if (before) {
+        G_H = h0;
+        t0 = now();
+        render_frame(angle, W, H, SS, img);
+        write_png("before.png", W, H, img);
+        printf("before.png             %.2fs\n", now() - t0);
+    }
+    G_H = h;
+    int n = frames > 0 ? frames : 1;
+    for (int i = 0; i < n; i++) {
+        char name[512];
+        float a = frames > 0 ? angle + 2.0f * PI * i / frames : angle;
+        if (frames > 0) snprintf(name, sizeof name, "%s_%03d.png", out ? out : "frame", i);
+        else snprintf(name, sizeof name, "%s", out ? out : "render.png");
+        t0 = now();
+        render_frame(a, W, H, SS, img);
+        if (!write_png(name, W, H, img)) { fprintf(stderr, "cannot write %s\n", name); return 1; }
+        printf("%s  %dx%d  %.2fs\n", name, W, H, now() - t0);
+    }
+    return 0;
+}
