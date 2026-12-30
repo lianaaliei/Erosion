@@ -1,5 +1,5 @@
 /*
- * erosion.c — an island is born, then ten million raindrops carve it.
+ * erosion.c: an island is born, then ten million raindrops carve it.
  *
  * A single-file C99 program (libm only, OpenMP optional) that
  *   1. generates a landscape with domain-warped gradient noise + ridged multifractals,
